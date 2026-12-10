@@ -1,0 +1,49 @@
+name: WSL smoke test
+
+on:
+  # TODO: Remove the pull_request trigger once the Windows job is established.
+  # Keep the main push trigger to run after merges.
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  wsl-smoke:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Debian-13
+          wsl-version: '2'
+          additional-packages: sudo
+      - name: Configure passwordless sudo for the smoke test
+        shell: wsl-bash -u root {0}
+        run: |
+          useradd --create-home wslmonitor
+          printf '%s\n' 'wslmonitor ALL=(root) NOPASSWD: /usr/bin/apt update, /usr/bin/apt list --upgradable' \
+            > /etc/sudoers.d/wsl-monitor
+          chmod 0440 /etc/sudoers.d/wsl-monitor
+          visudo -c
+      - name: Run the installed CLI against WSL2
+        shell: pwsh
+        run: |
+          wsl.exe --manage Debian-13 --set-default-user wslmonitor
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to set the default WSL user.' }
+          wsl.exe --terminate Debian-13
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to restart the test distribution.' }
+          $wslUser = wsl.exe -d Debian-13 -e id -un
+          if ($LASTEXITCODE -ne 0 -or $wslUser -ne 'wslmonitor') {
+            throw 'The test distribution did not start as wslmonitor.'
+          }
+          wsl.exe --list --verbose
+          .\scripts\Test-WslSmoke.ps1 -Distribution Debian-13

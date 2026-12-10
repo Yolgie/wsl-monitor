@@ -14,8 +14,8 @@ A small Windows application that monitors updates in WSL2 Debian/Ubuntu distribu
 
 - Windows 10/11 with WSL2 installed
 - Debian or Ubuntu distribution installed in WSL2
-- JVM 21 or higher (for running Kotlin applications)
-- Gradle (optional, wrapper included)
+- Java 21 or higher to run the application
+- JDK 21 to build with the included Gradle wrapper
 - Passwordless sudo configured in your WSL distribution (see below)
 
 ### Configuring Passwordless Sudo in WSL
@@ -27,37 +27,27 @@ The application uses sudo to run apt commands without requiring a password promp
 
 ## Building the Application
 
-To build the application, run:
+Build the application and install its launcher with the runtime dependencies.
 
-```
-.\gradlew build
+```powershell
+.\gradlew.bat installDist
 ```
 
-This will create a JAR file in the `build\libs` directory.
+The installed application is in `build\install\wsl-monitor`. Keep the `bin` and `lib` directories together if you move it.
 
 ## Running the Application
 
-You can run the application directly using:
+Pass the name shown by `wsl --list --quiet` to select a distribution. With no argument, the monitor uses your default WSL distribution.
 
-```
-java -jar build\libs\wsl-monitor-1.0-SNAPSHOT.jar [distribution-name]
-```
-
-Where `[distribution-name]` is optional and specifies the name of your WSL distribution. If not provided, the default WSL distribution will be used.
-
-Examples:
-```
+```powershell
 # Use default WSL distribution
-java -jar build\libs\wsl-monitor-1.0-SNAPSHOT.jar
+.\build\install\wsl-monitor\bin\wsl-monitor.bat
 
 # Specify Ubuntu distribution
-java -jar build\libs\wsl-monitor-1.0-SNAPSHOT.jar Ubuntu
-
-# Specify Ubuntu-20.04 distribution
-java -jar build\libs\wsl-monitor-1.0-SNAPSHOT.jar Ubuntu-20.04
+.\build\install\wsl-monitor\bin\wsl-monitor.bat Ubuntu
 ```
 
-When run, the application will execute once and then exit. Use Windows Task Scheduler to run it periodically.
+The application runs once and exits. A failed WSL command produces a diagnostic on stderr and a nonzero exit status. The previous report stays in place if `apt update` or `apt list --upgradable` fails.
 
 ## Output
 
@@ -75,10 +65,11 @@ The application writes its output to a file named `.wsl-monitor` in your Windows
 3. Name it "WSL Update Monitor" (or any name you prefer)
 4. Set the trigger (e.g., Daily)
 5. For the action, select "Start a program"
-6. Browse to the location of your Java executable (e.g., `C:\Program Files\Java\bin\java.exe`)
-7. Add arguments: `-jar "C:\path\to\wsl-monitor-1.0-SNAPSHOT.jar" [distribution-name]`
-   - Replace `C:\path\to` with the actual path to your JAR file
-   - Replace `[distribution-name]` with your WSL distribution name (e.g., `Ubuntu`) or omit it to use the default WSL distribution
+6. Enter `cmd.exe` in **Program/script**.
+7. Enter `/d /s /c ""C:\path\to\wsl-monitor\bin\wsl-monitor.bat" Ubuntu"` in **Add arguments**.
+   - Use the actual path to your installed launcher.
+   - Replace `Ubuntu` with your distribution name or omit it to use the default distribution.
+   - Run the task as the Windows user who owns the WSL distribution and has Java available on `PATH` or through `JAVA_HOME`.
 8. Finish the wizard
 
 ## Customization
@@ -86,14 +77,21 @@ The application writes its output to a file named `.wsl-monitor` in your Windows
 To modify the application:
 
 - Specify your WSL distribution name as a command-line argument (as shown in the "Running the Application" section)
-- Modify the output file location by changing the `OUTPUT_FILE` constant in `WslMonitor.kt`
+- Modify the output filename by changing `OUTPUT_FILE_NAME` in `WslMonitor.kt`
 
 ## Development
 
-This project is written in Kotlin and uses Gradle for build management. The main components are:
+The Kotlin entry point, WSL command execution, and report formatting are in `WslMonitor.kt`.
 
-- `WslMonitor.kt`: The main class that handles checking for updates and writing results
-- `WslUtils.kt`: Utility functions for formatting package lists and checking WSL availability
+### Tests
+
+On Linux, `bash ./gradlew test` runs the JUnit parser tests and launches the installed CLI against a fake `wsl` with a temporary home. GitHub Actions runs this suite as part of `build`. On Windows, `.\gradlew.bat test` runs the parser tests.
+
+GitHub Actions also runs a WSL2 smoke test on Windows for pull requests and pushes to `main`. To run it locally, use a disposable WSL2 Debian or Ubuntu distribution with passwordless sudo configured as described above. The smoke test runs `apt update` in that distribution and checks the report in a temporary directory. It accepts any package count, including zero.
+
+```powershell
+.\scripts\Test-WslSmoke.ps1 -Distribution Ubuntu-Test
+```
 
 ### Future Improvements
 
