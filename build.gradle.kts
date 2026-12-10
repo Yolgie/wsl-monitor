@@ -21,6 +21,10 @@ dependencies {
 }
 
 tasks.test {
+    val installedApp = tasks.installDist.map { it.destinationDir }
+    dependsOn(tasks.installDist)
+    inputs.dir(installedApp)
+    systemProperty("wslMonitor.installDir", installedApp.get().absolutePath)
     useJUnitPlatform()
 }
 

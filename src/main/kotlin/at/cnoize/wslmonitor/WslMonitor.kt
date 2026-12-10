@@ -1,37 +1,42 @@
 package at.cnoize.wslmonitor
 
 import java.io.BufferedReader
-import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.file.Files
-import java.nio.file.Paths
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.system.exitProcess
 
 typealias UpgradablePackage = Pair<String, String>
 
 private const val OUTPUT_FILE_NAME = ".wsl-monitor"
-private val OUTPUT_FILE = "${System.getProperty("user.home")}${File.separator}$OUTPUT_FILE_NAME"
 private val FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 /**
  * Main entry point for the application.
  * Executes WSL commands to check for updates and writes the results to a file.
  */
-fun main() {
+fun main(args: Array<String>) {
+    if (args.size > 1 || args.firstOrNull()?.isBlank() == true) {
+        System.err.println("Usage: wsl-monitor [distribution-name]")
+        exitProcess(2)
+    }
+    val distribution = args.singleOrNull()
+    val outputFile = Path.of(System.getProperty("user.home"), OUTPUT_FILE_NAME)
     println("Starting WSL Monitor")
-    println("Results will be written to: ${OUTPUT_FILE}")
+    println("Results will be written to: $outputFile")
 
     try {
-        executeWslCommand("apt update")
-        val upgradeOutput = executeWslCommand("apt list --upgradable")
+        executeWslCommand(distribution, listOf("apt", "update"))
+        val upgradeOutput = executeWslCommand(distribution, listOf("apt", "list", "--upgradable"))
         val upgradablePackages = extractUpgradablePackages(upgradeOutput)
-        writeResults(upgradablePackages)
+        writeResults(outputFile, upgradablePackages)
         println("WSL update check completed. Found ${upgradablePackages.size} upgradable packages.")
     } catch (e: IOException) {
         System.err.println("Error checking for updates: ${e.message}")
-        e.printStackTrace()
+        exitProcess(1)
     }
 }
 
@@ -39,35 +44,40 @@ fun main() {
  * Executes a command in WSL and returns the output.
  * Uses ProcessBuilder to run the command in WSL with sudo privileges.
  *
+ * @param distribution the WSL distribution to use, or null for the default
  * @param command The command to execute
  * @return The command output as a string
  */
-private fun executeWslCommand(command: String): String {
-    val commandList = mutableListOf("wsl", "-e", "sudo", "-n")
-    commandList.addAll(command.split("\\s+".toRegex()).filterNot { it.isBlank() })
+private fun executeWslCommand(distribution: String?, command: List<String>): String {
+    val commandList = buildList {
+        add("wsl")
+        if (distribution != null) {
+            add("-d")
+            add(distribution)
+        }
+        addAll(listOf("-e", "sudo", "-n"))
+        addAll(command)
+    }
     println("Executing: ${commandList.joinToString(" ")}")
     val processBuilder = ProcessBuilder(commandList)
     processBuilder.redirectErrorStream(true)
     val process = processBuilder.start()
     val output = captureProcessOutput(process)
-    try {
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
-            System.err.println("Warning: Command '$command' exited with code $exitCode")
-            System.err.println("Output: $output")
-            when {
-                output.contains("sudo: a password is required") -> {
-                    throw IOException("Passwordless sudo is not configured. Please follow the instructions in the README.")
-                }
-
-                output.contains("WSL distribution name not found") -> {
-                    throw IOException("WSL not found. Please make sure WSL is properly installed.")
-                }
-            }
-        }
+    val exitCode = try {
+        process.waitFor()
     } catch (e: InterruptedException) {
         Thread.currentThread().interrupt()
         throw IOException("Command execution was interrupted", e)
+    }
+    if (exitCode != 0) {
+        val message = when {
+            output.contains("sudo: a password is required") ->
+                "Passwordless sudo is not configured. Please follow the instructions in the README."
+            output.contains("WSL distribution name not found") || output.contains("WSL_E_DISTRO_NOT_FOUND") ->
+                "WSL distribution not found. Check the distribution name and WSL installation."
+            else -> "Command '${command.joinToString(" ")}' exited with code $exitCode."
+        }
+        throw IOException("$message\n$output".trimEnd())
     }
     return output
 }
@@ -94,10 +104,10 @@ private fun captureProcessOutput(process: Process): String {
  * Creates the output file if it doesn't exist and writes a formatted report
  * containing the number of upgradable packages and their details.
  *
+ * @param outputPath the report file to write
  * @param upgradablePackages List of upgradable packages with their version information
  */
-private fun writeResults(upgradablePackages: List<UpgradablePackage>) {
-    val outputPath = Paths.get(OUTPUT_FILE)
+private fun writeResults(outputPath: Path, upgradablePackages: List<UpgradablePackage>) {
     val upgradableCount = upgradablePackages.size
 
     outputPath.parent?.let { parent ->
@@ -133,7 +143,7 @@ fun extractUpgradablePackages(packageList: String): List<UpgradablePackage> {
         .filter { it.contains("/") && it.contains("[upgradable from") }
         .map { line ->
             val packageName = line.split("/")[0].trim()
-            val versionInfo = line.substringAfter("[upgradable from").substringBefore("]").trim()
+            val versionInfo = line.substringAfter("[upgradable from").removePrefix(":").substringBefore("]").trim()
             packageName to versionInfo
         }
 }
