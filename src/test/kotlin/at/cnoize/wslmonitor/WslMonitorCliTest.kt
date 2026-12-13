@@ -3,6 +3,7 @@ package at.cnoize.wslmonitor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -22,6 +23,13 @@ internal class WslMonitorCliTest {
     private val commandLog get() = tempDir.resolve("wsl-calls")
     private val update = listOf("-e", "sudo", "-n", "apt", "update")
     private val listUpgradable = listOf("-e", "sudo", "-n", "apt", "list", "--upgradable")
+
+    @BeforeEach
+    fun installWslFixture() {
+        val fakeWsl = tempDir.resolve("wsl")
+        requireNotNull(javaClass.getResourceAsStream("/wsl-fixture.sh")).use { Files.copy(it, fakeWsl) }
+        check(fakeWsl.toFile().setExecutable(true)) { "Could not make the WSL fixture executable" }
+    }
 
     @Test
     fun `runs both commands in order and reports all available updates`() {
@@ -52,6 +60,27 @@ internal class WslMonitorCliTest {
         assertEquals(0, result.exitCode, result.stderr)
         assertEquals(listOf(distributionSelection + update, distributionSelection + listUpgradable), recordedCommands())
         assertEquals(listOf("Upgradable packages: 0", "", "Your system is up to date."), Files.readAllLines(report).drop(2))
+    }
+
+    @Test
+    fun `a second successful run replaces the previous report`() {
+        val firstRun = runMonitor(listOutput = """
+            Listing... Done
+            curl/stable 8.14.1 amd64 [upgradable from: 8.14.0]
+            zlib1g/stable 1.3.2 amd64 [upgradable from: 1.3.1]
+        """.trimIndent())
+        assertEquals(0, firstRun.exitCode, firstRun.stderr)
+        assertEquals(
+            listOf("Upgradable packages: 2", "", "Details:", "• curl: 8.14.0", "• zlib1g: 1.3.1"),
+            Files.readAllLines(report).drop(2)
+        )
+
+        val secondRun = runMonitor(listOutput = "bash/stable 5.2.16 amd64 [upgradable from: 5.2.15]")
+        assertEquals(0, secondRun.exitCode, secondRun.stderr)
+        assertEquals(
+            listOf("Upgradable packages: 1", "", "Details:", "• bash: 5.2.15"),
+            Files.readAllLines(report).drop(2)
+        )
     }
 
     @Test
@@ -119,10 +148,6 @@ internal class WslMonitorCliTest {
         listExit: Int = 0,
         listOutput: String = "Listing... Done"
     ): RunResult {
-        val fakeWsl = tempDir.resolve("wsl")
-        requireNotNull(javaClass.getResourceAsStream("/wsl-fixture.sh")).use { Files.copy(it, fakeWsl) }
-        check(fakeWsl.toFile().setExecutable(true)) { "Could not make the WSL fixture executable" }
-
         val stdout = tempDir.resolve("stdout")
         val stderr = tempDir.resolve("stderr")
         val launcher = Path.of(System.getProperty("wslMonitor.installDir"), "bin", "wsl-monitor")
